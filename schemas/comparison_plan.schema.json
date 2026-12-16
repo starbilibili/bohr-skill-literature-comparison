@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "workorder_id",
+    "research_question",
+    "common_field_schema",
+    "extracted_arms",
+    "budget_tolerance_policy",
+    "anti_pooling_locks"
+  ],
+  "properties": {
+    "research_question": {
+      "type": "string",
+      "minLength": 1
+    },
+    "common_field_schema": {
+      "type": "array",
+      "items": {},
+      "minItems": 1
+    },
+    "extracted_arms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "arm_id",
+          "source_document_id",
+          "paragraph_id",
+          "task",
+          "metric",
+          "raw_value",
+          "raw_unit",
+          "material",
+          "pollutant",
+          "budget",
+          "unreported_fields",
+          "evidence_anchor",
+          "evidence_quote"
+        ],
+        "properties": {
+          "arm_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence_anchor": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence_quote": {
+            "type": "string",
+            "minLength": 1
+          },
+          "budget": {
+            "type": "object"
+          },
+          "unreported_fields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "anti_pooling_locks": {
+      "type": "object"
+    },
+    "budget_tolerance_policy": {
+      "type": "object"
+    }
+  }
+}

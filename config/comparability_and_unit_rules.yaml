@@ -1,0 +1,143 @@
+{
+  "six_dimensions": [
+    "task",
+    "metric",
+    "units",
+    "material",
+    "pollutant",
+    "budget"
+  ],
+  "task_aliases": {
+    "photocatalytic degradation": "photocatalytic_degradation",
+    "光催化降解": "photocatalytic_degradation"
+  },
+  "metric_aliases": {
+    "removal": "removal_efficiency",
+    "removal efficiency": "removal_efficiency",
+    "rate_constant_k": "pseudo_first_order_rate_k"
+  },
+  "material_aliases": {
+    "rgo/tio2": "tio2-rgo"
+  },
+  "pollutant_and_dataset_aliases": {
+    "methylene blue": "mb",
+    "methylene blue (mb)": "mb",
+    "rhodamine b": "rhb",
+    "rhodamine b (rhb)": "rhb",
+    "methyl orange": "mo",
+    "cifar10": "cifar-10"
+  },
+  "unit_conversions": {
+    "min^-1": [
+      "min^-1",
+      1,
+      1
+    ],
+    "h^-1": [
+      "min^-1",
+      1,
+      60
+    ],
+    "s^-1": [
+      "min^-1",
+      60,
+      1
+    ],
+    "fraction": [
+      "%",
+      100,
+      1
+    ],
+    "%": [
+      "%",
+      1,
+      1
+    ],
+    "mg/L": [
+      "g/L",
+      1,
+      1000
+    ],
+    "ug/mL": [
+      "g/L",
+      1,
+      1000
+    ],
+    "g/L": [
+      "g/L",
+      1,
+      1
+    ],
+    "mmol/L": [
+      "mmol/L",
+      1,
+      1
+    ],
+    "mg/g": [
+      "mg/g",
+      1,
+      1
+    ],
+    "h": [
+      "min",
+      60,
+      1
+    ],
+    "s": [
+      "min",
+      1,
+      60
+    ],
+    "min": [
+      "min",
+      1,
+      1
+    ],
+    "K": [
+      "K",
+      1,
+      1
+    ],
+    "degC": [
+      "K",
+      1,
+      1,
+      "273.15"
+    ],
+    "pH": [
+      "pH",
+      1,
+      1
+    ]
+  },
+  "delta": "omit offset",
+  "missing_mw": "unconvertible_missing_mw",
+  "budget_tolerance": {
+    "relative": "0.20",
+    "pH_abs_tol": "1",
+    "temp_abs_tol_K": "5"
+  },
+  "conflict_attribution_categories": [
+    "sample_or_dataset",
+    "material",
+    "pollutant_or_target",
+    "budget_or_conditions",
+    "metric_or_units",
+    "method_or_baseline"
+  ],
+  "consistency_verdicts": [
+    "consistent",
+    "partially_consistent",
+    "conflicting",
+    "indeterminate"
+  ],
+  "claims_categories": [
+    "field_alignment_and_grounding",
+    "unit_normalization_and_recalc",
+    "six_dim_comparability_gate",
+    "anti_pooling_and_subset_synthesis",
+    "conflict_attribution_and_gaps",
+    "conservation_and_boundaries"
+  ],
+  "anti_pooling": "require all six dimensions across every pair; distinct documents >= 2"
+}

@@ -1,0 +1,78 @@
+{
+  "clause_split_abbreviations": [
+    "Fig",
+    "Figs",
+    "Eq",
+    "Tab",
+    "vs",
+    "al",
+    "Dr",
+    "No",
+    "e.g",
+    "i.e"
+  ],
+  "negation": "\\b(?:not|no(?!\\.)|cannot|can['’]t|couldn['’]t|never|without|insufficient|limited to|neither|nor|unable|whether|potential(?:ly)?|may|might|could|remain[s]?|unclear|unverified|lack[s]?|avoid|unlikely|uncertain|doesn't|don't)\\b|并未|未完全|未证明|未能|尚不能|可能|仍待|而非|不足|无法|不应|不能|不可|并非|没有|尚未|未必|不宜|禁止|请勿|未作|未将|未做|无证据|不代表|不支持|不意味|避免|拒绝|未见|不作|不进行|未进行|不做|不允许|未跨|严禁|防止|并不|不建议|不适合|无从|不将|尚无|未被|不采用|\\b(?:prohibit|prevent|refuse|inappropriate|prohibited|disallow|questionable|possibly|suggests?)\\b",
+  "overclaim": "\\b(?:universally (?:inferior|superior|best|applicable)|global (?:superiority|inferiority)|prov(?:es?|en) (?:causality|that all)|(?:all (?:studies|papers)|literature) (?:agree|are consistent)|100% global|pooled across (?:all|unlike|different) (?:dyes|datasets)|definitive causal)\\b|全局最优|普遍优于|绝对最优|所有(?:论文|文献|研究).{0,6}(?:一致|证明)|证明.{0,6}因果|跨(?:染料|数据集).{0,4}(?:直接|强行|合并|统一)池化|跨(?:异类|不同)?(?:染料|数据集|任务|指标).{0,6}(?:池化|合并求均值)|(?:MB.{0,15}RhB|CIFAR-?10.{0,15}ImageNet).{0,10}(?:直接合并|一起池化|pooled together)|(?:pooled|averaged) (?:together )?across (?:heterogeneous|unlike|different|all) (?:datasets|dyes)|(?:所有|全部)(?:文献|论文|研究).{0,5}100%一致|(?:单篇|一篇).{0,4}(?:完成|代表)多篇",
+  "STRIP_PATTERNS": [
+    "(?m)^\\s*\\d+\\.\\s+",
+    "\\d{4}(?:-\\d\\d-\\d\\d|年(?:\\d+月(?:\\d+日)?)?)|(?<!\\d)(?:19|20)\\d{2}(?!\\d)",
+    "https?://\\S+|10\\.\\d{4,9}/\\S+|(?:arXiv|PMID|OpenAlex|HTTP)\\s*:?\\s*[\\w.]+|(?:Fig[s]?\\.|Eq\\.|Tab\\.|Table|Paragraph)\\s*\\(?\\d+",
+    "\\b[A-Za-z_]+[0-9][A-Za-z0-9._:-]*\\b|(?:UTF-|ISO-|SHA-?|v)\\d+(?:\\.\\d+)*|[<>≤≥]\\s*\\d+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?%"
+  ],
+  "LOCAL_SUBJECT_ALLOWLIST": [
+    "主表",
+    "对比表",
+    "子集",
+    "单篇"
+  ],
+  "faults": "\\b(?:corrupt(?:_or_encrypted)?|unavailable_fulltext|unreadable|unextractable_scan_layer|file_unreadable|failed|withdrawn|retracted|HTTP\\s+(?:403|404|429|5\\d\\d))\\b",
+  "HEALTHY_STATES": [
+    "ok",
+    "readable",
+    "not_retracted"
+  ],
+  "PRIVATE_RAW_KEYS": [
+    "file",
+    "file_paths",
+    "path",
+    "local_path",
+    "attachment",
+    "attachments",
+    "abs_path",
+    "local_uri"
+  ],
+  "skip": [
+    "raw",
+    "sources",
+    "quote",
+    "evidence_quote",
+    "title",
+    "abstract",
+    "advisory_issues",
+    "human_review_items",
+    "text_spec",
+    "year",
+    "version",
+    "uncertainty",
+    "unreported_conditions",
+    "evidence_anchor",
+    "source_document_id",
+    "paragraph_id",
+    "arm_ids",
+    "category",
+    "claim_id"
+  ],
+  "significance_guard": "non-?significant|not\\s+(?:statistically\\s+)?significant|无显著|不显著",
+  "advisory": [
+    "text_spec",
+    "partial_glyph_loss",
+    "review_abstract_only"
+  ],
+  "author_year_stopwords": [
+    "In",
+    "During",
+    "By",
+    "Since",
+    "From"
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "workorder_id": "SYN-W",
+  "documents": [
+    {
+      "source_document_id": "DOC_A",
+      "path": "paper_a_tiO2_mb.md"
+    },
+    {
+      "source_document_id": "DOC_B",
+      "path": "paper_b_tiO2_mb.xml"
+    },
+    {
+      "source_document_id": "DOC_C",
+      "path": "paper_c_gcn_rhb.json"
+    },
+    {
+      "source_document_id": "DOC_D",
+      "path": "paper_d_zno_mb_conflict.jsonl"
+    }
+  ],
+  "common_fields": [
+    "task",
+    "metric",
+    "raw_value",
+    "raw_unit",
+    "material",
+    "pollutant"
+  ],
+  "budget_fields": [
+    "dose",
+    "C0",
+    "time"
+  ],
+  "anti_pooling_locks": {
+    "distinct_documents": true,
+    "all_dimensions": true,
+    "retain_gaps": true
+  },
+  "budget_tolerance": {
+    "relative": "0.20"
+  },
+  "workflow_items": [
+    {
+      "id": "Q1",
+      "question": "哪些结果能放在一起比较？"
+    }
+  ]
+}

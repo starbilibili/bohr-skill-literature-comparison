@@ -1,0 +1,79 @@
+{
+  "case_id": "SYN-4",
+  "output_contract": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "result_json": "result.json",
+    "$defs": {
+      "arm": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source_document_id",
+          "paragraph_id"
+        ],
+        "properties": {
+          "task": {},
+          "metric": {},
+          "raw_value": {},
+          "raw_unit": {},
+          "material": {},
+          "pollutant": {},
+          "source_document_id": {},
+          "paragraph_id": {},
+          "evidence_anchor": {},
+          "evidence_quote": {},
+          "arm_id": {},
+          "budget": {},
+          "unreported_fields": {},
+          "cells": {}
+        }
+      }
+    },
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "status",
+      "case_id",
+      "summary",
+      "common_field_matrix"
+    ],
+    "properties": {
+      "case_id": {
+        "type": "string",
+        "minLength": null
+      },
+      "workorder_id": {
+        "$ref": "#/properties/case_id"
+      },
+      "status": {
+        "enum": [
+          "complete",
+          "partial"
+        ]
+      },
+      "summary": {
+        "type": "string",
+        "minLength": null
+      },
+      "common_field_matrix": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/arm"
+        }
+      },
+      "normalized_values": {},
+      "comparability_matrix": {},
+      "comparable_subsets": {},
+      "noncomparable_conditions": {},
+      "unreported_conditions": {},
+      "conflict_attributions": {},
+      "conservation_summary": {},
+      "claims": {},
+      "sources": {},
+      "uncertainty": {},
+      "workflow_responses": {},
+      "change_records": {},
+      "core_sha256": {}
+    }
+  }
+}

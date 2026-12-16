@@ -1,0 +1,345 @@
+{
+  "comparison_plan": {
+    "workorder_id": "SYN-W",
+    "research_question": "在相近反应条件下，哪些光催化结果可比较？",
+    "common_field_schema": [
+      "task",
+      "metric",
+      "raw_value",
+      "raw_unit",
+      "material",
+      "pollutant"
+    ],
+    "extracted_arms": [
+      {
+        "arm_id": "A1",
+        "source_document_id": "DOC_A",
+        "paragraph_id": "P001",
+        "evidence_anchor": "DOC_A:P001:p1:l1-1",
+        "evidence_quote": "photocatalytic_degradation of Methylene Blue with TiO2-rGO. dose 0.5 g/L, C0 20 mg/L, time 60 min, temperature 25 degC, pH 7.0 pH. removal_efficiency 94.2 %, rate_constant_k 0.042 min^-1. Direction vs internal control: increase.",
+        "task": "photocatalytic_degradation",
+        "metric": "removal_efficiency",
+        "raw_value": "94.2",
+        "raw_unit": "%",
+        "material": "TiO2-rGO",
+        "pollutant": "Methylene Blue",
+        "budget": {
+          "dose": {
+            "value": "0.5",
+            "unit": "g/L"
+          },
+          "C0": {
+            "value": "20",
+            "unit": "mg/L"
+          },
+          "time": {
+            "value": "60",
+            "unit": "min"
+          },
+          "temperature": {
+            "value": "25",
+            "unit": "degC"
+          },
+          "pH": {
+            "value": "7.0",
+            "unit": "pH"
+          }
+        },
+        "direction": "increase",
+        "unreported_fields": [
+          "specific_surface_area"
+        ],
+        "value_scale_explicit": true
+      },
+      {
+        "arm_id": "A2",
+        "source_document_id": "DOC_A",
+        "paragraph_id": "P001",
+        "evidence_anchor": "DOC_A:P001:p1:l1-1",
+        "evidence_quote": "photocatalytic_degradation of Methylene Blue with TiO2-rGO. dose 0.5 g/L, C0 20 mg/L, time 60 min, temperature 25 degC, pH 7.0 pH. removal_efficiency 94.2 %, rate_constant_k 0.042 min^-1. Direction vs internal control: increase.",
+        "task": "photocatalytic_degradation",
+        "metric": "rate_constant_k",
+        "raw_value": "0.042",
+        "raw_unit": "min^-1",
+        "material": "TiO2-rGO",
+        "pollutant": "Methylene Blue",
+        "budget": {
+          "dose": {
+            "value": "0.5",
+            "unit": "g/L"
+          },
+          "C0": {
+            "value": "20",
+            "unit": "mg/L"
+          },
+          "time": {
+            "value": "60",
+            "unit": "min"
+          },
+          "temperature": {
+            "value": "25",
+            "unit": "degC"
+          },
+          "pH": {
+            "value": "7.0",
+            "unit": "pH"
+          }
+        },
+        "direction": "increase",
+        "unreported_fields": [
+          "specific_surface_area"
+        ],
+        "value_scale_explicit": true
+      },
+      {
+        "arm_id": "B1",
+        "source_document_id": "DOC_B",
+        "paragraph_id": "P01",
+        "evidence_anchor": "DOC_B:P01:p1:l1-1",
+        "evidence_quote": "photocatalytic_degradation of MB with rGO/TiO2. dose 500 mg/L, C0 20 mg/L, time 1.0 h, temperature 25 degC, pH 7.0 pH. removal_efficiency 0.920 fraction, rate_constant_k 2.40 h^-1. Direction vs internal control: increase.",
+        "task": "photocatalytic_degradation",
+        "metric": "removal_efficiency",
+        "raw_value": "0.920",
+        "raw_unit": "fraction",
+        "material": "rGO/TiO2",
+        "pollutant": "MB",
+        "budget": {
+          "dose": {
+            "value": "500",
+            "unit": "mg/L"
+          },
+          "C0": {
+            "value": "20",
+            "unit": "mg/L"
+          },
+          "time": {
+            "value": "1.0",
+            "unit": "h"
+          },
+          "temperature": {
+            "value": "25",
+            "unit": "degC"
+          },
+          "pH": {
+            "value": "7.0",
+            "unit": "pH"
+          }
+        },
+        "direction": "increase",
+        "unreported_fields": [],
+        "value_scale_explicit": true
+      },
+      {
+        "arm_id": "B2",
+        "source_document_id": "DOC_B",
+        "paragraph_id": "P01",
+        "evidence_anchor": "DOC_B:P01:p1:l1-1",
+        "evidence_quote": "photocatalytic_degradation of MB with rGO/TiO2. dose 500 mg/L, C0 20 mg/L, time 1.0 h, temperature 25 degC, pH 7.0 pH. removal_efficiency 0.920 fraction, rate_constant_k 2.40 h^-1. Direction vs internal control: increase.",
+        "task": "photocatalytic_degradation",
+        "metric": "rate_constant_k",
+        "raw_value": "2.40",
+        "raw_unit": "h^-1",
+        "material": "rGO/TiO2",
+        "pollutant": "MB",
+        "budget": {
+          "dose": {
+            "value": "500",
+            "unit": "mg/L"
+          },
+          "C0": {
+            "value": "20",
+            "unit": "mg/L"
+          },
+          "time": {
+            "value": "1.0",
+            "unit": "h"
+          },
+          "temperature": {
+            "value": "25",
+            "unit": "degC"
+          },
+          "pH": {
+            "value": "7.0",
+            "unit": "pH"
+          }
+        },
+        "direction": "increase",
+        "unreported_fields": [],
+        "value_scale_explicit": true
+      },
+      {
+        "arm_id": "C1",
+        "source_document_id": "DOC_C",
+        "paragraph_id": "P-C",
+        "evidence_anchor": "DOC_C:P-C:p1:l1-1",
+        "evidence_quote": "dark_adsorption of Rhodamine B with g-C3N4/BiVO4. dose 0.5 g/L, C0 20 mg/L, time 60 min, temperature 25 degC. adsorption_capacity_qe 148.5 mg/g. Direction vs internal control: unclear.",
+        "task": "dark_adsorption",
+        "metric": "adsorption_capacity_qe",
+        "raw_value": "148.5",
+        "raw_unit": "mg/g",
+        "material": "g-C3N4/BiVO4",
+        "pollutant": "Rhodamine B",
+        "budget": {
+          "dose": {
+            "value": "0.5",
+            "unit": "g/L"
+          },
+          "C0": {
+            "value": "20",
+            "unit": "mg/L"
+          },
+          "time": {
+            "value": "60",
+            "unit": "min"
+          },
+          "temperature": {
+            "value": "25",
+            "unit": "degC"
+          }
+        },
+        "direction": "unclear",
+        "unreported_fields": [
+          "light_intensity",
+          "pH"
+        ],
+        "value_scale_explicit": true
+      },
+      {
+        "arm_id": "D1",
+        "source_document_id": "DOC_D",
+        "paragraph_id": "D1",
+        "evidence_anchor": "DOC_D:D1:p1:l1-1",
+        "evidence_quote": "photocatalytic_degradation of MB with ZnO. dose 0.1 g/L, C0 20 mg/L, time 60 min, temperature 25 degC, pH 3.0 pH. removal_efficiency 61.5 %. Direction vs internal control: decrease.",
+        "task": "photocatalytic_degradation",
+        "metric": "removal_efficiency",
+        "raw_value": "61.5",
+        "raw_unit": "%",
+        "material": "ZnO",
+        "pollutant": "MB",
+        "budget": {
+          "dose": {
+            "value": "0.1",
+            "unit": "g/L"
+          },
+          "C0": {
+            "value": "20",
+            "unit": "mg/L"
+          },
+          "time": {
+            "value": "60",
+            "unit": "min"
+          },
+          "temperature": {
+            "value": "25",
+            "unit": "degC"
+          },
+          "pH": {
+            "value": "3.0",
+            "unit": "pH"
+          }
+        },
+        "direction": "decrease",
+        "unreported_fields": [],
+        "value_scale_explicit": true
+      }
+    ],
+    "budget_tolerance_policy": {},
+    "anti_pooling_locks": {
+      "distinct_documents": true,
+      "all_dimensions": true,
+      "retain_gaps": true
+    },
+    "numeric_claims": [
+      {
+        "arm_ids": [
+          "A1",
+          "B1"
+        ],
+        "operation": "median",
+        "value": "93.1"
+      }
+    ]
+  },
+  "review_overlay": {
+    "reviews": [
+      {
+        "arm_id": "A1",
+        "decision": "agree"
+      }
+    ]
+  },
+  "comparison_payload": {
+    "claims": [
+      {
+        "claim_id": "C1",
+        "category": "field_alignment_and_grounding",
+        "text": "两篇论文均记录了亚甲蓝去除率。",
+        "arm_ids": [
+          "A1",
+          "B1"
+        ]
+      },
+      {
+        "claim_id": "C2",
+        "category": "unit_normalization_and_recalc",
+        "text": "小数比例与百分数按明确标度换算。",
+        "arm_ids": [
+          "A1",
+          "B1"
+        ]
+      },
+      {
+        "claim_id": "C3",
+        "category": "six_dim_comparability_gate",
+        "text": "剂量、时间和其余关键条件经核对后可比。",
+        "arm_ids": [
+          "A1",
+          "B1"
+        ]
+      },
+      {
+        "claim_id": "C4",
+        "category": "anti_pooling_and_subset_synthesis",
+        "text": "去除率与速率常数分别汇总。",
+        "arm_ids": [
+          "A1",
+          "B1"
+        ]
+      },
+      {
+        "claim_id": "C5",
+        "category": "conflict_attribution_and_gaps",
+        "text": "氧化锌组方向不同，材料、剂量和酸碱条件同时改变，无法分离单项影响。",
+        "arm_ids": [
+          "A1",
+          "D1"
+        ]
+      },
+      {
+        "claim_id": "C6",
+        "category": "conservation_and_boundaries",
+        "text": "吸附容量对应另一种染料，缺失条件列入复核清单。",
+        "arm_ids": [
+          "A1",
+          "C1"
+        ]
+      }
+    ],
+    "workflow_responses": [
+      {
+        "id": "Q1",
+        "answer": "仅两项亚甲蓝同材料研究满足匹配条件。",
+        "claim_ids": [
+          "C3",
+          "C4"
+        ]
+      }
+    ],
+    "uncertainty": [
+      "缺少比表面积和部分光照记录，无法推断材料优劣。"
+    ],
+    "contract_values": {},
+    "status": "complete"
+  },
+  "draft": "两项研究在相近剂量下可对照，结论仅限已核对的反应条件。[C1][C3]\n氧化锌实验有多个条件同时改变。[C5]\n"
+}

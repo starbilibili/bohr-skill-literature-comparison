@@ -1,0 +1,12 @@
+{
+  "_example_notice": "ILLUSTRATIVE_SYNTHETIC_EXAMPLE_ONLY",
+  "excerpt": {
+    "subset_id": "SUB_01",
+    "member_docs": [
+      "DOC_A",
+      "DOC_B"
+    ],
+    "median": "93.1",
+    "unit": "%"
+  }
+}
