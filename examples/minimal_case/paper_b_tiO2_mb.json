@@ -1,0 +1,14 @@
+{
+  "source_document_id": "DOC_B",
+  "paragraphs": [
+    {
+      "paragraph_id": "P01",
+      "text": "photocatalytic_degradation of MB with rGO/TiO2. dose 500 mg/L, C0 20 mg/L, time 1.0 h, temperature 25 degC, pH 7.0 pH. removal_efficiency 0.920 fraction, rate_constant_k 2.40 h^-1. Direction vs internal control: increase."
+    }
+  ],
+  "references": [
+    {
+      "text": "Removal 100%."
+    }
+  ]
+}
