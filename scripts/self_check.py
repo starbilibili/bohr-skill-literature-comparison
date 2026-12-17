@@ -32,7 +32,7 @@ def package(ROOT, strict=False):
             continue
         require(
             p.name == "LICENSE"
-            or p.suffix in (".md", ".txt", ".py", ".yaml", ".json", ".jsonl"),
+            or p.suffix in (".md", ".txt", ".py", ".yaml", ".json"),
             "extension",
         )
         b = p.read_bytes()
