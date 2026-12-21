@@ -1813,8 +1813,11 @@ def compress_result_to_budget(result, schema, max_bytes=RESULT_MAX_BYTES):
             in_conf = 0 if aid in conflict_arms else 1
             in_mw = 0 if aid in missing_mw_arms else 1
             has_gap = 0 if as_list(a.get("unreported_fields")) else 1
-            return (in_sub, in_mw, in_conf, has_gap, first_doc, str(aid or ""))
+            return (in_mw, in_sub, in_conf, has_gap, first_doc, str(aid or ""))
         obj["common_field_matrix"].sort(key=_arm_salience)
+    if isinstance(obj.get("normalized_values"), list):
+        arm_order = {a.get("arm_id"): idx for idx, a in enumerate(as_list(obj.get("common_field_matrix"))) if isinstance(a, dict)}
+        obj["normalized_values"].sort(key=lambda nv: (0 if isinstance(nv, dict) and nv.get("unit_conversion_status") == "unconvertible_missing_mw" else 1, arm_order.get(nv.get("arm_id") if isinstance(nv, dict) else None, 9999)))
 
     # Step 3: Two-phase salience-preserving trim: shrink heavy matrices/arms first, keep subsets & 6-category claims intact unless last resort
     heavy_order = [
@@ -1824,9 +1827,9 @@ def compress_result_to_budget(result, schema, max_bytes=RESULT_MAX_BYTES):
         "unreported_conditions",
         "normalized_values",
         "common_field_matrix",
-        "sources",
     ]
     summary_order = [
+        "sources",
         "comparable_subsets",
         "workflow_responses",
         "uncertainty",
