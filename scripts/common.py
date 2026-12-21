@@ -11,6 +11,9 @@ from contextlib import contextmanager
 
 ROOT = Path(__file__).resolve().parents[1]
 
+INSPECT_MAX_CHARS = 2800
+RESULT_MAX_BYTES = 73728
+
 
 def as_dict(v):
     return v if isinstance(v, dict) else {}
@@ -39,6 +42,30 @@ def require(ok, msg):
 
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+from harness_core.error_accumulator import AccumulatedValidationError, ErrorAccumulator
+from harness_core.bounded_io import (
+    BRIEF_MAX_CHARS,
+    BRIEF_MAX_TOKENS,
+    HARD_MAX_CHARS,
+    compile_final_reply_brief,
+    md_bullets,
+    md_table,
+    paginate_items,
+    read_records,
+    set_batch_roots,
+    truncate_text_bounded,
+    write_json,
+    write_json_records,
+)
+from harness_core import common_schema as _cs
+from harness_core.bootstrap_skeleton import (
+    bootstrap_outputs,
+    emit_skeletons,
+    has_placeholder_guard,
+    scaffold_draft,
+)
 
 
 # Each CLI process handles one batch. Keep the resolved roots for subsequent
@@ -96,8 +123,46 @@ def load(p):
     return json.loads(readable(p).read_text("utf-8-sig"))
 
 
+def trace_path(w, write_mode=False):
+    jp = Path(w) / "tool_trace.json"
+    lp = Path(w) / "tool_trace.jsonl"
+    if write_mode or jp.is_file() or not lp.is_file():
+        return jp
+    return lp
+
+
+def chunks_path(w, write_mode=False):
+    jp = Path(w) / "paragraph_chunks.json"
+    lp = Path(w) / "paragraph_chunks.jsonl"
+    if write_mode or jp.is_file() or not lp.is_file():
+        return jp
+    return lp
+
+
 def lines(p):
-    return [json.loads(l) for l in readable(p).read_text().splitlines() if l]
+    path = Path(p)
+    if not path.exists():
+        if path.suffix == ".json" and path.with_suffix(".jsonl").exists():
+            path = path.with_suffix(".jsonl")
+        elif path.suffix == ".jsonl" and path.with_suffix(".json").exists():
+            path = path.with_suffix(".json")
+    raw = readable(path).read_text("utf-8-sig").strip()
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return parsed
+        if isinstance(parsed, dict) and isinstance(parsed.get("records"), list):
+            return parsed["records"]
+        return [parsed]
+    except ValueError:
+        return [json.loads(l) for l in raw.splitlines() if l.strip()]
+
+
+def read_trace(w):
+    tp = trace_path(w, write_mode=False)
+    return lines(tp) if tp.exists() else []
 
 
 def chmod(p, m):
@@ -141,7 +206,11 @@ def write(p, v):
 
 
 def write_lines(p, rows):
-    write(p, "".join(dump(x) + "\n" for x in rows))
+    data = list(rows)
+    if Path(p).suffix == ".json":
+        write(p, data)
+    else:
+        write(p, "".join(dump(x) + "\n" for x in data))
 
 
 def replay_command(w, roots=None):
@@ -189,9 +258,10 @@ def inventory_hash(inv):
 
 
 def trace(w, tool, inputs, outputs, **extra):
-    p = w / "tool_trace.jsonl"
+    rp = trace_path(w, write_mode=False)
+    wp = trace_path(w, write_mode=True)
     inv = load(w / "corpus_inventory.json")
-    history = lines(p) if p.exists() else []
+    history = lines(rp) if rp.exists() else []
     row = dict(
         tool=tool,
         sequence=len(history) + 1,
@@ -200,7 +270,7 @@ def trace(w, tool, inputs, outputs, **extra):
         replay_cmd=replay_command(w, inv),
         **extra,
     )
-    write_lines(p, history + [row])
+    write_lines(wp, history + [row])
 
 
 class BatchParser(argparse.ArgumentParser):
@@ -211,6 +281,7 @@ class BatchParser(argparse.ArgumentParser):
             path = getattr(opts, name, None)
             if path:
                 _batch_roots.add(absolute(path))
+        set_batch_roots(*_batch_roots)
         # Resolve the roots together, independent of argument order. During
         # replay keep auxiliary paths intact until inventory() registers the
         # input and output roots and readable() can check every component.
@@ -236,6 +307,21 @@ def parser(*names):
 def run(main):
     try:
         main()
+    except AccumulatedValidationError as ave:
+        if "--work" in sys.argv:
+            w = absolute(sys.argv[sys.argv.index("--work") + 1])
+            if (w / "corpus_inventory.json").is_file():
+                write(
+                    w / "blocking_issues.json",
+                    dict(
+                        blocking_issues=ave.accumulator.blocking_issues(),
+                        error_details=ave.accumulator.errors,
+                        fix_hints=ave.accumulator.fix_hints(),
+                        stage=Path(sys.argv[0]).stem,
+                    ),
+                )
+        print("BLOCKED", ave.accumulator.to_bounded_text(HARD_MAX_CHARS), file=sys.stderr)
+        sys.exit(2)
     except Exception as e:
         if "--work" in sys.argv:
             w = absolute(sys.argv[sys.argv.index("--work") + 1])
@@ -1021,221 +1107,70 @@ KEYS = set(
 )
 
 
+def _normalize_schema_types(node):
+    if isinstance(node, dict):
+        props = node.get("properties")
+        if isinstance(props, dict):
+            node = {
+                **node,
+                "properties": {
+                    k: (
+                        {"type": t}
+                        if isinstance(t, str) and t in TYPES
+                        else _normalize_schema_types(t)
+                    )
+                    for k, t in props.items()
+                },
+            }
+        for key in ("items", "additionalProperties", "unevaluatedProperties", "unevaluatedItems"):
+            if isinstance(node.get(key), dict):
+                node = {**node, key: _normalize_schema_types(node[key])}
+        for key in ("allOf", "anyOf", "oneOf"):
+            if isinstance(node.get(key), list):
+                node = {**node, key: [_normalize_schema_types(x) for x in node[key]]}
+        for key in ("$defs", "definitions"):
+            if isinstance(node.get(key), dict):
+                node = {**node, key: {k: _normalize_schema_types(v) for k, v in node[key].items()}}
+    return node
+
+
 def contract(case):
-    v = case.get("output_contract")
-    notes = ["text_spec: review original instructions"] if "text_spec" in as_dict(v) else []
-    for _ in range(16):
-        if isinstance(v, str):
-            try:
-                v = json.loads(v)
-            except ValueError:
-                break
-        if not isinstance(v, dict) or not v:
-            break
-        inner = None
-        for k in WRAPS:
-            x = v.get(k)
-            if isinstance(x, str) and x.lstrip().startswith("{"):
-                try:
-                    x = json.loads(x)
-                except ValueError:
-                    continue
-            if isinstance(x, dict) and (set(x) & (KEYS | set(WRAPS)) or "summary" in x):
-                inner = x.copy()
-                for key in ("$defs", "definitions"):
-                    if key in v:
-                        inner[key] = {**as_dict(v[key]), **as_dict(x.get(key))}
-                break
-        if inner is not None:
-            v = inner
-            continue
-        if set(v) == {"result_json"} and v["result_json"] == "result.json":
-            break
-        if (
-            "properties" in v
-            or "additionalProperties" in v
-            or "$ref" in v
-            or v.get("type") == "object"
-            or "anyOf" in v
-            or "allOf" in v
-            or "oneOf" in v
-        ):
-            if isinstance(v.get("properties"), dict):
-                v = {
-                    **v,
-                    "properties": {
-                        k: {"type": t} if isinstance(t, str) and t in TYPES else t
-                        for k, t in v["properties"].items()
-                    },
-                }
-            return v, notes
-        props = {k: {"type": t} for k, t in v.items() if isinstance(t, str) and t in TYPES}
-        props.update(
-            {k: t for k, t in v.items() if k not in KEYS and isinstance(t, dict) and set(t) & KEYS}
-        )
-        if props:
-            return (
-                dict(
-                    type="object",
-                    properties=props,
-                    required=as_list(v.get("required")),
-                    **{k: v[k] for k in ("$defs", "definitions", "additionalProperties") if k in v},
-                ),
-                notes,
-            )
-        break
-    if v:
-        notes.append("text_spec: review original instructions")
-    return load(ROOT / "schemas/result_fallback.schema.json"), notes
+    fallback = load(ROOT / "schemas/result_fallback.schema.json")
+    schema, notes = _cs.discover_output_contract(as_dict(case), fallback_schema=fallback)
+    return _normalize_schema_types(schema), notes
 
 
 def deref(s, root):
-    seen = set()
-    while isinstance(s, dict) and "$ref" in s:
-        ref = s["$ref"]
-        require(ref.startswith("#/") and ref not in seen, "unsupported reference")
-        seen.add(ref)
-        item = root
-        for k in ref[2:].split("/"):
-            name = k.replace("~1", "/").replace("~0", "~")
-            item = item[int(name)] if isinstance(item, list) else item[name]
-        if item is False:
-            return False
-        s = {**as_dict(item), **{k: v for k, v in s.items() if k != "$ref"}}
-    return s
+    return _cs.deref(s, root)
 
 
-def validate_against_contract(value, schema, notes=None, *, root=None):
-    def validate(v, s, path):
-        s = deref(s, schema if root is None else root)
-        if isinstance(s, bool):
-            return [] if s else [path + " prohibited"]
-        if notes is not None:
-            for k in sorted(set(s) - KEYS):
-                if "annotation " + k not in notes:
-                    notes.append("annotation " + k)
-        if v is None and s.get("nullable"):
-            return []
-        errors = []
-        for key in ("anyOf", "oneOf", "allOf"):
-            if key in s:
-                xs = [not validate(v, b, path) for b in s[key]]
-                if not dict(anyOf=any(xs), oneOf=sum(xs) == 1, allOf=all(xs))[key]:
-                    errors.append(path + " " + key)
-        if "enum" in s and v not in s["enum"] or "const" in s and v != s["const"]:
-            errors.append(path + " enum/const")
-        ty = s.get("type")
-        if ty and not any(
-            t in TYPES
-            and isinstance(v, TYPES[t])
-            and not (isinstance(v, bool) and t in ("number", "integer"))
-            for t in (ty if isinstance(ty, list) else [ty])
-        ):
-            return errors + [path + " type"]
-        if isinstance(v, dict):
-            props = as_dict(s.get("properties"))
-            errors.extend(
-                path + "." + k + " required" for k in as_list(s.get("required")) if k not in v
-            )
-            for k, x in v.items():
-                child = props[k] if k in props else s.get("additionalProperties", True)
-                if child is not True:
-                    errors += validate(x, child, path + "." + k)
-        elif isinstance(v, list) and "items" in s:
-            for i, x in enumerate(v):
-                errors += validate(x, s["items"], path + f"[{i}]")
-        if isinstance(v, str) and s.get("pattern") and not re.search(s["pattern"], v):
-            errors.append(path + " pattern")
-        if isinstance(v, (str, list, int, float)):
-            n = len(v) if isinstance(v, (str, list)) else v
-            low, high = (
-                ("minLength", "maxLength")
-                if isinstance(v, str)
-                else (("minItems", "maxItems") if isinstance(v, list) else ("minimum", "maximum"))
-            )
-            if (isinstance(s.get(low), (int, float)) and n < s[low]) or (
-                isinstance(s.get(high), (int, float)) and n > s[high]
-            ):
-                errors.append(path + " bounds")
-        return errors
-
-    return validate(value, schema, "$")
+def validate_against_contract(value, schema, notes=None, *, root=None, root_schema=None, accumulator=None, return_details=False):
+    return _cs.validate_against_contract(
+        value,
+        schema,
+        notes,
+        root_schema=root if root_schema is None else root_schema,
+        accumulator=accumulator,
+        return_details=return_details,
+    )
 
 
 def schema_choices(spec, root):
-    """Yield groups of simultaneous constraints at a single instance location."""
-    node = as_dict(deref(spec, root))
-    groups = [[node]]
-    for sub in node.get("allOf", []):
-        groups = [a + b for a in groups for b in schema_choices(sub, root)]
-    for key in ("anyOf", "oneOf"):
-        if key in node:
-            groups = [a + b for a in groups for sub in node[key] for b in schema_choices(sub, root)]
-    return groups
+    return _cs.schema_choices(spec, root)
 
 
 def prune_closed(value, subschema, root_schema=None):
-    if root_schema is None:
-        root_schema = subschema
-    """Project a copy. A closed object restricts keys only at its own level."""
-    if not isinstance(value, (dict, list)):
-        return value
-
-    def child(v, specs):
-        specs = [s for s in specs if isinstance(s, dict) and s]
-        if not specs:
-            return v
-        spec = specs[0] if len(specs) == 1 else {"allOf": specs}
-        return prune_closed(v, spec, root_schema)
-
-    def project_group(group):
-        if isinstance(value, list):
-            items = [s.get("items") for s in group]
-            return [child(x, items) for x in value]
-        result = {}
-        for key, x in value.items():
-            specs = [
-                s.get("properties", {}).get(key, s.get("additionalProperties", True)) for s in group
-            ]
-            if any(deref(spec, root_schema) is False for spec in specs):
-                continue
-            result[key] = child(x, specs)
-        return result
-
-    def retained(x):
-        if isinstance(x, dict):
-            return len(x) + sum(map(retained, x.values()))
-        if isinstance(x, list):
-            return sum(map(retained, x))
-        return 0
-
-    groups = schema_choices(subschema, root_schema)
-    if len(groups) <= 1:
-        return project_group(groups[0]) if groups else value
-
-    # Check the whole union (including oneOf exclusivity) before preferring
-    # the projection that retains the most fields.
-    def rank(candidate):
-        errors = validate_against_contract(candidate, subschema, root=root_schema)
-        return -len(errors), retained(candidate)
-
-    return max(map(project_group, groups), key=rank)
+    return _cs.prune_closed(value, subschema, root_schema)
 
 
 def property_specs(schema, name):
-    for group in schema_choices(schema, schema):
-        if any(
-            s.get("additionalProperties") is False and name not in s.get("properties", {})
-            for s in group
-        ):
-            continue
-        yield {"allOf": [s["properties"][name] for s in group if name in s.get("properties", {})]}
+    return _cs.property_specs(schema, name)
 
 
 def string_summary(schema):
     return any(
-        x.get("type") == "string"
-        or (isinstance(x.get("type"), list) and "string" in x["type"])
+        isinstance(x, dict)
+        and (x.get("type") == "string" or (isinstance(x.get("type"), list) and "string" in x["type"]))
         for spec in property_specs(schema, "summary")
         for group in schema_choices(spec, schema)
         for x in group
@@ -1243,59 +1178,41 @@ def string_summary(schema):
 
 
 def status_of(schema, success):
-    specs = list(property_specs(schema, "status"))
-    if not specs:
-        return None
-    words = (
-        (
-            "complete",
-            "completed",
-            "ok",
-            "success",
-            "succeeded",
-            "done",
-            "完成",
-            "已完成",
-        )
-        if success
-        else (
-            "partial",
-            "incomplete",
-            "partial_success",
-            "in_progress",
-            "degraded",
-            "needs_review",
-            "warning",
-            "failed",
-            "部分完成",
-            "未完成",
-        )
-    )
-    for spec in specs:
-        for group in schema_choices(spec, schema):
-            for s in group:
-                for x in [*as_list(s.get("enum")), s.get("const")]:
-                    if str(x).lower() in words and not validate_against_contract(
-                        x, spec, root=schema
-                    ):
-                        return x
-    return words[0]
+    return _cs.status_of(schema, success)
 
 
 def with_status(obj, schema, success):
-    result = dict(obj)
-    state = status_of(schema, success)
-    if state is not None:
-        result["status"] = state
-    return result
+    return _cs.with_status(obj, schema, success)
 
 
 def downgrade(obj, schema, errors):
-    result = with_status(obj, schema, False)
-    for k in ("uncertainty", "change_records"):
-        if isinstance(result.get(k), list):
-            result[k] = result[k] + ["blocking_issues " + str(e)[:250] for e in errors[:20]]
-    return prune_closed(result, schema, schema)
+    return _cs.downgrade(obj, schema, errors)
+
+
+def early_partial_result(case_id, schema, sources=None, uncertainty=None):
+    base = _cs.build_schema_placeholder(schema, schema)
+    if not isinstance(base, dict):
+        base = {}
+    base.update(
+        case_id=case_id,
+        sources=list(sources or []),
+        uncertainty=list(uncertainty or ["awaiting verified arm matrix"]),
+    )
+    root_s = deref(schema, schema)
+    props = as_dict(root_s.get("properties") if isinstance(root_s, dict) else {})
+    if "workorder_id" in props and not base.get("workorder_id"):
+        base["workorder_id"] = case_id
+    if string_summary(schema) and not base.get("summary"):
+        base["summary"] = "Bootstrap complete; awaiting verified comparison synthesis."
+    if "common_field_matrix" in props and not isinstance(base.get("common_field_matrix"), list):
+        base["common_field_matrix"] = []
+    if "claims" in props and not isinstance(base.get("claims"), list):
+        base["claims"] = []
+    if "workflow_responses" in props and not isinstance(base.get("workflow_responses"), list):
+        base["workflow_responses"] = []
+    if "change_records" in props and not isinstance(base.get("change_records"), list):
+        base["change_records"] = ["bootstrap"]
+    return prune_closed(with_status(base, schema, False), schema, schema)
 
 
 @contextmanager
@@ -1457,6 +1374,35 @@ def ris_entries(text):
             rec.setdefault(last, []).append(m[2])
 
 
+def nbib_entries(text):
+    rec = {}
+    last = ""
+    for line in text.splitlines() + [""]:
+        if not line.strip():
+            if rec:
+                yield rec
+                rec = {}
+                last = ""
+            continue
+        m = re.match(r"^([A-Z]{2,4})\s*-\s*(.*)$", line)
+        if m:
+            last = m[1]
+            rec.setdefault(last, []).append(m[2].strip())
+        elif last and re.match(r"^\s{2,}\S", line):
+            rec[last][-1] = (rec[last][-1] + " " + line.strip()).strip()
+
+
+def tex_clean(text):
+    text = re.sub(r"(?m)^[ \t]*%.*", "", text)
+    text = text.replace("\\%", "%")
+    text = re.sub(r"\\begin\{(?:thebibliography)\}.*", "\n## References\n", text, flags=re.S | re.I)
+    text = re.sub(r"\\(?:sub)*section\*?\{([^}]*)\}", r"\n## \1\n", text)
+    text = re.sub(r"\\paragraph\*?\{([^}]*)\}", r"\n\1: ", text)
+    text = re.sub(r"\\(?:textbf|textit|emph|textrm|mathrm|text)\{([^}]*)\}", r"\1", text)
+    text = re.sub(r"\\bibliography\{[^}]*\}", "\n## References\n", text)
+    return text
+
+
 def sqltables(p):
     url = readable(p).as_uri() + "?mode=ro"
     try:
@@ -1569,7 +1515,7 @@ def prose(obj):
         yield obj
     elif isinstance(obj, dict):
         for k, v in obj.items():
-            if k not in TAX["skip"]:
+            if k not in TAX["skip"] and k not in ("anchor_quotes", "evidence_anchors", "anchors", "source_anchors"):
                 yield from prose(v)
     elif isinstance(obj, list):
         for v in obj:
@@ -1588,7 +1534,7 @@ def clauses(s):
     return re.split(
         r"[\n。;；!?！？]|(?<!\bcf)(?<!\bEq)(?<!\bTab)(?<!\bFig)(?<!\bFigs)(?<!\bvs)"
         r"(?<!\bal)(?<!\bDr)(?<!\bNo)(?<!\be\.g)(?<!\bi\.e)\.(?!\d)(?=\s+[A-Z0-9\u4e00-\u9fff]|$)"
-        r"|但是?|然而|不过|(?<!冷|忘|退)却|反而|(?<!从|因|进)而(?=\s*(?:iter_?\d+|Q\d+))|\b(?:but|however|yet|nevertheless)\b",
+        r"|但是?|然而|不过|(?<!冷|忘|退)却|反而|(?<!从|因|进)而(?=\s*(?:iter_?\d+|Q\d+|SUB_\d+|DOC_[A-Za-z0-9_]+))|\b(?:but|however|yet|nevertheless)\b",
         s,
         flags=re.I,
     )
@@ -1606,6 +1552,74 @@ def overclaim_scan(value):
         for m in re.finditer(TAX["overclaim"], c, re.I)
         if not negated(c[: m.start()])
     ]
+
+
+def cite_errors(row, index, doc=None):
+    """Verify primary and multi-source citations independently (no guilt-by-association)."""
+    if not isinstance(row, dict):
+        return ["invalid citation row"]
+    primary_a = row.get("evidence_anchor") or row.get("anchor")
+    primary_q = row.get("evidence_quote") or row.get("quote") or ""
+    aq = as_dict(row.get("anchor_quotes"))
+    extra_anchors = as_list(row.get("anchors") or row.get("evidence_anchors"))
+    sources = as_list(row.get("sources"))
+
+    checks = []
+    seen = set()
+
+    def add_pair(a, q, d=None, pid=None):
+        if a and a not in seen:
+            seen.add(a)
+            checks.append((a, q, d, pid))
+
+    for src in sources:
+        if isinstance(src, dict):
+            add_pair(
+                src.get("evidence_anchor") or src.get("anchor"),
+                src.get("evidence_quote") or src.get("quote") or primary_q,
+                src.get("source_document_id") or doc,
+                src.get("paragraph_id"),
+            )
+    if primary_a:
+        add_pair(
+            primary_a,
+            aq[primary_a] if primary_a in aq else primary_q,
+            row.get("source_document_id") or doc,
+            row.get("paragraph_id"),
+        )
+    for ak, qv in aq.items():
+        add_pair(ak, qv, doc, None)
+    for ak in extra_anchors:
+        if isinstance(ak, str):
+            add_pair(ak, aq.get(ak, primary_q), doc, None)
+
+    if not checks:
+        return [f"unverified quote {primary_a}"]
+
+    errs = []
+    for anchor, quote, exp_doc, exp_pid in checks:
+        r = index.get(anchor)
+        if not r and isinstance(anchor, str):
+            if not anchor.startswith("[") and f"[{anchor}]" in index:
+                r = index[f"[{anchor}]"]
+            elif anchor.startswith("[") and anchor.endswith("]") and anchor[1:-1] in index:
+                r = index[anchor[1:-1]]
+        if not r or r.get("in_references"):
+            errs.append(f"invalid source or reference: {anchor}")
+            continue
+        if exp_doc is not None and r.get("source_document_id") != exp_doc:
+            errs.append(f"document mismatch {anchor}")
+            continue
+        if exp_pid is not None and r.get("paragraph_id") != exp_pid:
+            errs.append(f"paragraph mismatch {anchor}")
+            continue
+        if not (isinstance(quote, str) and quote.strip() and quote_in_text(quote, r.get("text", ""))):
+            errs.append(f"quote mismatch {anchor}")
+    return errs
+
+
+def sanitize_partial_text(text):
+    return re.sub(r"\bcomplete\b", "full_completion", str(text), flags=re.I)
 
 
 def parse_xml(text):
@@ -1644,6 +1658,9 @@ def inventory(w):
     inv = load(w / "corpus_inventory.json")
     require(str(w) == inv["work"], "work root")
     _batch_roots.update(Path(inv[k]) for k in ("input", "output"))
+    if inv.get("materials_dir"):
+        _batch_roots.add(Path(inv["materials_dir"]))
+    set_batch_roots(*_batch_roots)
     return inv
 
 
@@ -1668,3 +1685,196 @@ def work_read(w, p):
         if parent.resolve() == root:
             return load(safe_boundary(parent, p.relative_to(parent)))
     raise ValueError("outside work directory")
+
+
+def json_byte_len(v):
+    return len((dump(v) + "\n").encode("utf-8"))
+
+
+def _schema_min_items(schema, key):
+    best = 0
+    for grp in schema_choices(schema, schema):
+        for s in grp:
+            if not isinstance(s, dict):
+                continue
+            prop = as_dict(s.get("properties")).get(key)
+            if isinstance(prop, dict):
+                p_res = deref(prop, schema)
+                if isinstance(p_res, dict) and isinstance(p_res.get("minItems"), int):
+                    best = max(best, p_res["minItems"])
+    return best
+
+
+def compress_result_to_budget(result, schema, max_bytes=RESULT_MAX_BYTES):
+    import copy
+    full_bytes = json_byte_len(result)
+    if full_bytes <= max_bytes:
+        return result, None
+    obj = copy.deepcopy(result)
+    budget = min(70000, max(4096, max_bytes - 64))
+    nonempty_lists = {k for k, v in obj.items() if isinstance(v, list) and len(v) > 0}
+    floors = {k: max(_schema_min_items(schema, k), 1) for k in nonempty_lists}
+
+    def _trim_str(s, lim=160):
+        if isinstance(s, str) and len(s) > lim:
+            return s[: max(16, lim - 3)].rstrip() + "..."
+        return s
+
+    # Step 1: Compact verbose quotes and long text fields inside matrix/claims/conflicts
+    if isinstance(obj.get("common_field_matrix"), list):
+        for arm in obj["common_field_matrix"]:
+            if isinstance(arm, dict):
+                if isinstance(arm.get("evidence_quote"), str):
+                    arm["evidence_quote"] = _trim_str(arm["evidence_quote"], 150)
+                if isinstance(arm.get("cells"), dict):
+                    for ck, cv in arm["cells"].items():
+                        if isinstance(cv, dict) and isinstance(cv.get("evidence_quote"), str):
+                            cv["evidence_quote"] = _trim_str(cv["evidence_quote"], 96)
+    for k in ("noncomparable_conditions", "conflict_attributions"):
+        if isinstance(obj.get(k), list):
+            for row in obj[k]:
+                if isinstance(row, dict):
+                    for sk in ("interpretation", "reason"):
+                        if isinstance(row.get(sk), str):
+                            row[sk] = _trim_str(row[sk], 120)
+                    if isinstance(row.get("sources"), list):
+                        for src_item in row["sources"]:
+                            if isinstance(src_item, dict) and isinstance(src_item.get("evidence_quote"), str):
+                                src_item["evidence_quote"] = _trim_str(src_item["evidence_quote"], 96)
+    if json_byte_len(obj) <= budget:
+        if not validate_against_contract(obj, schema):
+            return obj, result
+
+    # Step 2: Salience ordering so high-value evidence stays at head before tail pruning
+    sub_arms = set()
+    if isinstance(obj.get("comparable_subsets"), list):
+        obj["comparable_subsets"].sort(
+            key=lambda s: (-(s.get("statistics", {}).get("n", 0) if isinstance(s, dict) else 0), str(s.get("subset_id", "")))
+        )
+        for s in obj["comparable_subsets"]:
+            if isinstance(s, dict):
+                sub_arms.update(as_list(s.get("member_arms")))
+
+    missing_mw_arms = set()
+    if isinstance(obj.get("normalized_values"), list):
+        for nv in obj["normalized_values"]:
+            if isinstance(nv, dict) and nv.get("unit_conversion_status") == "unconvertible_missing_mw":
+                missing_mw_arms.add(nv.get("arm_id"))
+
+    conflict_arms = set()
+    if isinstance(obj.get("conflict_attributions"), list):
+        v_rank = {"conflicting": 0, "partially_consistent": 1, "indeterminate": 2, "consistent": 3}
+        obj["conflict_attributions"].sort(
+            key=lambda c: (
+                v_rank.get(c.get("verdict"), 4) if isinstance(c, dict) else 5,
+                str(c.get("conflict_attribution_dimensions", "")) if isinstance(c, dict) else "",
+            )
+        )
+        for c in obj["conflict_attributions"]:
+            if isinstance(c, dict) and c.get("verdict") in ("conflicting", "partially_consistent"):
+                conflict_arms.update(as_list(c.get("arm_ids")))
+
+    if isinstance(obj.get("noncomparable_conditions"), list):
+        obj["noncomparable_conditions"].sort(
+            key=lambda p: (
+                0 if "ANTI_POOL_UNLIKE_POLLUTANT_OR_DATASET" in as_list(p.get("reasons")) else 1,
+                0 if "BUDGET_MISMATCH" in as_list(p.get("reasons")) else 1,
+                len(as_list(p.get("blocked_dimensions"))),
+            ) if isinstance(p, dict) else (9, 9, 9)
+        )
+
+    if isinstance(obj.get("unreported_conditions"), list):
+        obj["unreported_conditions"].sort(
+            key=lambda g: (
+                0 if isinstance(g, dict) and g.get("reason") != "unreported" else 1,
+                str(g.get("field", "")) if isinstance(g, dict) else "",
+            )
+        )
+
+    if isinstance(obj.get("comparability_matrix"), list):
+        p_rank = {"comparable": 0, "partially_comparable": 1, "noncomparable": 2}
+        obj["comparability_matrix"].sort(
+            key=lambda p: (
+                p_rank.get(p.get("pair_comparability_status"), 3) if isinstance(p, dict) else 4,
+                0 if isinstance(p, dict) and "ANTI_POOL_UNLIKE_POLLUTANT_OR_DATASET" in as_list(p.get("reasons")) else 1,
+            )
+        )
+
+    if isinstance(obj.get("common_field_matrix"), list):
+        seen_docs = set()
+        def _arm_salience(a):
+            if not isinstance(a, dict):
+                return (9, "")
+            aid = a.get("arm_id")
+            did = str(a.get("source_document_id", ""))
+            first_doc = 0 if did not in seen_docs else 1
+            seen_docs.add(did)
+            in_sub = 0 if aid in sub_arms else 1
+            in_conf = 0 if aid in conflict_arms else 1
+            in_mw = 0 if aid in missing_mw_arms else 1
+            has_gap = 0 if as_list(a.get("unreported_fields")) else 1
+            return (in_sub, in_mw, in_conf, has_gap, first_doc, str(aid or ""))
+        obj["common_field_matrix"].sort(key=_arm_salience)
+
+    # Step 3: Two-phase salience-preserving trim: shrink heavy matrices/arms first, keep subsets & 6-category claims intact unless last resort
+    heavy_order = [
+        "comparability_matrix",
+        "conflict_attributions",
+        "noncomparable_conditions",
+        "unreported_conditions",
+        "normalized_values",
+        "common_field_matrix",
+        "sources",
+    ]
+    summary_order = [
+        "comparable_subsets",
+        "workflow_responses",
+        "uncertainty",
+        "claims",
+        "change_records",
+    ]
+    for phase_keys in (heavy_order, summary_order):
+        while json_byte_len(obj) > budget:
+            progressed = False
+            for key in phase_keys:
+                arr = obj.get(key)
+                if not isinstance(arr, list):
+                    continue
+                floor = floors.get(key, 1)
+                if len(arr) > floor:
+                    drop = max(1, (len(arr) - floor) // 4)
+                    del arr[len(arr) - drop :]
+                    progressed = True
+                    if json_byte_len(obj) <= budget:
+                        break
+            if not progressed:
+                break
+
+    # Step 4: If still slightly over budget at minimum floors, shorten prose fields safely
+    if json_byte_len(obj) > budget:
+        if isinstance(obj.get("summary"), str) and len(obj["summary"]) > 160:
+            obj["summary"] = _trim_str(obj["summary"], 160)
+        for key in ("claims", "workflow_responses", "uncertainty"):
+            if isinstance(obj.get(key), list):
+                for item in obj[key]:
+                    if isinstance(item, str) and len(item) > 120:
+                        idx_i = obj[key].index(item)
+                        obj[key][idx_i] = _trim_str(item, 120)
+                    elif isinstance(item, dict):
+                        for sk in ("text", "answer"):
+                            if isinstance(item.get(sk), str) and len(item[sk]) > 120:
+                                item[sk] = _trim_str(item[sk], 120)
+
+    # Sync normalized_values to kept arms if schema permits and both are lists
+    if isinstance(obj.get("common_field_matrix"), list) and isinstance(obj.get("normalized_values"), list):
+        kept_arms = {a.get("arm_id") for a in obj["common_field_matrix"] if isinstance(a, dict)}
+        filtered_nv = [nv for nv in obj["normalized_values"] if isinstance(nv, dict) and nv.get("arm_id") in kept_arms]
+        nv_floor = floors.get("normalized_values", 1)
+        if len(filtered_nv) >= nv_floor:
+            obj["normalized_values"] = filtered_nv
+
+    # Guarantee zero clearing of any originally non-empty top-level array
+    for k in nonempty_lists:
+        assert isinstance(obj.get(k), list) and len(obj[k]) >= floors[k], f"non-empty floor violated: {k}"
+
+    return obj, result

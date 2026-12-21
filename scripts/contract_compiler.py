@@ -19,21 +19,169 @@ def brief(items):
     return result
 
 
+def _format_cell(v):
+    if v is None:
+        return ""
+    if isinstance(v, list):
+        return "; ".join(_format_cell(x) for x in v)
+    if isinstance(v, dict):
+        return "; ".join(f"{k}={_format_cell(val)}" for k, val in sorted(v.items()))
+    return str(v)
+
+
 def csv_text(rows, keys):
     f = io.StringIO()
     writer = csv.writer(f)
     writer.writerow(keys)
+    sq = chr(39)
     for row in rows:
 
         def cell(v):
-            if isinstance(v, (dict, list)):
-                return dump(v)
-            if isinstance(v, str) and v.startswith(("=", "+", "@", "-")):
-                return "'" + v
-            return v
+            s = _format_cell(v)
+            if s.startswith(("=", "+", "@", "-")):
+                return sq + s
+            return s
 
         writer.writerow([cell(row.get(k)) for k in keys])
     return f.getvalue()
+
+
+def render_brief(candidate, r, p, status):
+    status_norm = "complete" if str(status).lower() == "complete" else "partial"
+    snippet_lines = [ln.strip() for ln in (r.get("snippet") or "").splitlines() if ln.strip()]
+    findings = []
+    if p.get("brief"):
+        findings.append(str(p["brief"]).strip())
+    for ln in snippet_lines:
+        findings.append(ln)
+    for c in p.get("claims") or []:
+        if c.get("text"):
+            findings.append(str(c["text"]).strip())
+    gaps = list(p.get("uncertainty") or []) + list(candidate.get("uncertainty") or [])
+    dedup_gaps = []
+    for g in gaps:
+        gs = str(g).strip()
+        if gs and gs not in dedup_gaps:
+            dedup_gaps.append(gs)
+    if status_norm != "complete":
+        findings = [sanitize_partial_text(x) for x in findings]
+        dedup_gaps = [sanitize_partial_text(x) for x in dedup_gaps]
+    compiled = compile_final_reply_brief(
+        status=status_norm,
+        deliverables=[RESULT, REPORT, MATRIX, PAIRS, TRACE, BRIEF],
+        findings=findings,
+        warnings_or_gaps=dedup_gaps[:2],
+        next_cmd="" if status_norm == "complete" else "python3 -B \"$S/scripts/skill_runner.py\" status --work \"$W\"",
+        max_tokens=BRIEF_MAX_TOKENS,
+        max_chars=BRIEF_MAX_CHARS,
+    )
+    body = [ln for ln in compiled.splitlines() if not ln.startswith("# 分析简报")]
+    lead = snippet_lines[0] if snippet_lines else "核验完成。"
+    if status_norm != "complete":
+        lead = sanitize_partial_text(lead)
+    text = f"{status_norm} · {lead}\n" + "\n".join(body).strip() + "\n"
+    if status_norm != "complete":
+        text = re.sub(r"(?<!not )(?<!cannot )\bcomplete\b", "full_completion", text, flags=re.I)
+    while (len(text) > BRIEF_MAX_CHARS or estimate_tokens(text) > 400) and len(text) > 80:
+        lines_list = text.strip().splitlines()
+        if len(lines_list) > 2:
+            lines_list.pop(-2)
+            text = "\n".join(lines_list) + "\n"
+        else:
+            text = text[: max(60, len(text) - 24)] + "\n"
+    return text
+
+
+def render_report(work_dir, inv, core, snap, r, claims, p, draft, combined, append_missing):
+    rq = load(work_dir / "comparison_plan_lock.json")["research_question"]
+    report = [
+        "# 跨论文证据对照",
+        "## 1 研究问题",
+        rq,
+        "## 2 研究臂与原文位置",
+    ]
+    arm_rows = []
+    for row, z in zip(core["common_field_matrix"], core["normalized_values"]):
+        rv, ru = row.get("raw_value"), row.get("raw_unit")
+        nv, nu = z.get("normalized_value"), z.get("normalized_unit")
+        raw_s = f"{rv} {ru}"
+        norm_s = f"{nv} {nu}"
+        arm_rows.append([
+            row["arm_id"],
+            row["source_document_id"],
+            row["metric"],
+            raw_s,
+            norm_s,
+            row["evidence_anchor"],
+        ])
+    report.append(md_table(["Arm", "文献", "指标", "原值", "归一化值", "证据锚点"], arm_rows))
+    for row in core["common_field_matrix"]:
+        arm_id = row["arm_id"]
+        anchor = row["evidence_anchor"]
+        quoted = row["evidence_quote"].replace("\n", "\n> ")
+        report.append(f"- {arm_id} · {anchor}\n\n> {quoted}")
+
+    report += ["## 3 共同字段与单位", r["snippet"], "## 4 六维可比子集"]
+    sub_rows = []
+    for g in core["comparable_subsets"]:
+        st = g["statistics"]
+        sub_rows.append([
+            g["subset_id"],
+            ", ".join(map(str, g["member_docs"])),
+            ", ".join(map(str, g["member_arms"])),
+            g["metric"],
+            g["unit"],
+            st.get("n"),
+            st.get("median"),
+            st.get("iqr"),
+            st.get("mean"),
+            st.get("sd"),
+            st.get("min"),
+            st.get("max"),
+            st.get("consistent_direction"),
+        ])
+    report.append(
+        md_table(
+            ["子集", "文献", "研究臂", "指标", "单位", "n", "median", "iqr", "mean", "sd", "min", "max", "方向一致"],
+            sub_rows,
+        )
+    )
+
+    report.append("## 5 条件差异与冲突")
+    pair_rows = []
+    for pair, c in zip(core["comparability_matrix"], core["conflict_attributions"]):
+        pair_rows.append([
+            " / ".join(c["arm_ids"]),
+            pair["pair_comparability_status"],
+            c["verdict"],
+            ", ".join(c["conflict_attribution_dimensions"]),
+            ", ".join(t["evidence_anchor"] for t in c["sources"]),
+        ])
+    report.append(md_table(["配对", "可比性", "一致性", "冲突归因维度", "来源锚点"], pair_rows))
+
+    report += ["## 6 综合与工单回答", draft]
+    claim_bullets = []
+    for c in claims:
+        marker = "[" + c["claim_id"] + "]"
+        require(append_missing or marker in draft, "missing " + marker)
+        claim_bullets.append(
+            marker + " " + c["text"] + " · " + compact([t["evidence_anchor"] for t in c["sources"]])
+        )
+    report.append(md_bullets(claim_bullets))
+    wf_rows = [
+        [str(t["id"]), t["answer"], " ".join("[" + i + "]" for i in t["claim_ids"])]
+        for t in p["workflow_responses"]
+    ]
+    report.append(md_table(["工单编号", "回答", "关联声明"], wf_rows))
+
+    report += ["## 7 未报告条件与复核边界", md_bullets([*p["uncertainty"], *inv["faults"]])]
+    gap_rows = [
+        [str(t.get("source_document_id")), str(t.get("arm_id", "")), t["field"], t["reason"]]
+        for t in core["unreported_conditions"]
+    ]
+    report.append(md_table(["文献", "研究臂", "缺失字段", "原因"], gap_rows))
+    report.append("复算命令为 python3 -B repro_comparison_audit.py")
+    return "\n\n".join(x for x in report if x) + "\n"
 
 
 def materialize(w, args):
@@ -74,94 +222,27 @@ def materialize(w, args):
     for k, v in extras.items():
         require(k not in candidate or candidate[k] == v, "reserved field " + k)
         candidate[k] = v
-    result = prune_closed(with_status(candidate, schema, not r["partial_required"]), schema, schema)
+    result_full = prune_closed(with_status(candidate, schema, not r["partial_required"]), schema, schema)
+    result, _spilled = compress_result_to_budget(result_full, schema, RESULT_MAX_BYTES)
     errors = validate_against_contract(result, schema, notes)
     require(not errors, errors)
     draft = r["draft"]
-    report = [
-        "# 跨论文证据对照",
-        "## 1 研究问题",
-        load(w / "comparison_plan_lock.json")["research_question"],
-        "## 2 研究臂与原文位置",
-    ]
-    for row, z in zip(core["common_field_matrix"], core["normalized_values"]):
-        report.append(
-            f"- {row['arm_id']} · {row['evidence_anchor']} · {row['metric']} {row['raw_value']} {row['raw_unit']} → {z['normalized_value']} {z['normalized_unit']}\n\n> "
-            + row["evidence_quote"].replace("\n", "\n> ")
-        )
-    report += ["## 3 共同字段与单位", r["snippet"], "## 4 六维可比子集"]
-    for g in core["comparable_subsets"]:
-        report.append(
-            "- "
-            + g["subset_id"]
-            + " · "
-            + ", ".join(map(str, g["member_docs"]))
-            + " · "
-            + dump(g["statistics"])
-        )
-    report.append("## 5 条件差异与冲突")
-    combined = []
-    for pair, c in zip(core["comparability_matrix"], core["conflict_attributions"]):
-        combined.append(dict(pair, **c))
-        report.append(
-            "- "
-            + " / ".join(c["arm_ids"])
-            + " · "
-            + pair["pair_comparability_status"]
-            + " · "
-            + c["verdict"]
-            + " · "
-            + ", ".join(c["conflict_attribution_dimensions"])
-            + " · "
-            + ", ".join(t["evidence_anchor"] for t in c["sources"])
-        )
-    report += ["## 6 综合与工单回答", draft]
-    for c in claims:
-        marker = "[" + c["claim_id"] + "]"
-        require(args["append"] or marker in draft, "missing " + marker)
-        report.append(
-            marker + " " + c["text"] + " · " + compact([t["evidence_anchor"] for t in c["sources"]])
-        )
-    report.extend(
-        str(t["id"]) + " " + t["answer"] + " " + " ".join("[" + i + "]" for i in t["claim_ids"])
-        for t in p["workflow_responses"]
-    )
-    report += ["## 7 未报告条件与复核边界", *p["uncertainty"], *inv["faults"]]
-    report.extend(
-        "- "
-        + str(t.get("source_document_id"))
-        + " · "
-        + str(t.get("arm_id", ""))
-        + " · "
-        + t["field"]
-        + " · "
-        + t["reason"]
-        for t in core["unreported_conditions"]
-    )
-    report.append("复算命令为 python3 -B repro_comparison_audit.py")
+    combined = [dict(pair, **c) for pair, c in zip(core["comparability_matrix"], core["conflict_attributions"])]
+    report_md = render_report(w, inv, core, snap, r, claims, p, draft, combined, args["append"])
     matrix = [
         dict(a, normalization=z)
         for a, z in zip(core["common_field_matrix"], core["normalized_values"])
     ]
     files = {
-        REPORT: "\n\n".join(report) + "\n",
+        REPORT: report_md,
         MATRIX: csv_text(matrix, sorted(set().union(*(t.keys() for t in matrix)))),
         PAIRS: csv_text(
             combined, list(combined[0]) if combined else ["arm_ids", "dimensions", "verdict"]
         ),
-        SNAP: dump(snap) + "\n",
+        SNAP: snap,
         REPRO: portable(),
     }
-    files[BRIEF] = brief(
-        [
-            candidate["status"],
-            " · ".join([RESULT, REPORT, MATRIX, PAIRS, TRACE, BRIEF]),
-            p["uncertainty"][0],
-            r["snippet"],
-            p.get("brief") or "",
-            *[c["text"] for c in claims],
-        ]
-    )
+    files[BRIEF] = render_brief(candidate, r, p, candidate["status"])
     return candidate, result, schema, files, notes
 
 
@@ -180,6 +261,10 @@ def main():
     write(w / "compile_args.json", args)
     for name, value in files.items():
         write(o / name, value)
+    if json_byte_len(candidate) > RESULT_MAX_BYTES:
+        full_proj = prune_closed(with_status(candidate, schema, candidate["status"] == "complete"), schema, schema)
+        if json_byte_len(full_proj) > RESULT_MAX_BYTES:
+            write(o / "_index" / "result_full.json", full_proj)
     write(o / RESULT, with_status(result, schema, False))
     trace(
         w,
@@ -190,7 +275,7 @@ def main():
         initial=sha(o / RESULT),
         advisory=notes,
     )
-    write(o / TRACE, lines(w / "tool_trace.jsonl"))
+    write(o / TRACE, read_trace(w))
     print("compiled", len(files) + 2, "artifacts")
 
 

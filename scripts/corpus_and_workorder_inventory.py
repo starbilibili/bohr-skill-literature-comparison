@@ -3,15 +3,22 @@
 from common import *
 
 
+ISOLATED_DIRS = frozenset({".git", "work", "output", "_index", "__pycache__", ".venv", "node_modules", "local_tests", "submission", "CARD_A_HARNESS"})
+
+
 def snapshot(root):
     result = {}
     for folder, dirs, files in os.walk(root, followlinks=False):
         for d in dirs[:]:
-            if (Path(folder) / d).is_symlink():
+            if d in ISOLATED_DIRS:
+                dirs.remove(d)
+            elif (Path(folder) / d).is_symlink():
                 files.append(d)
                 dirs.remove(d)
         for f in sorted(files):
-            if f == ".DS_Store":
+            if f == ".DS_Store" or f.endswith(".pyc"):
+                continue
+            if f.startswith(("test_", "eval_", "run_bench_")) and f.endswith(".py"):
                 continue
             p = Path(folder) / f
             try:
@@ -223,6 +230,18 @@ def parse(p, doc, stdlib):
                         walk(c, d, ref)
 
             walk(root, doc)
+        elif ext == ".nbib":
+            items = list(nbib_entries(text))
+            rows = []
+            for idx_n, rec in enumerate(items, 1):
+                pmid = (rec.get("PMID") or [""])[0].strip()
+                ti = " ".join(rec.get("TI") or [])
+                ab = " ".join(rec.get("AB") or [])
+                dp = " ".join(rec.get("DP") or [])
+                ta = " ".join(rec.get("TA") or [])
+                body = "\n".join(x for x in (f"PMID: {pmid}" if pmid else "", f"Title: {ti}" if ti else "", f"Journal: {ta} ({dp})" if ta else "", ab) if x)
+                if body.strip():
+                    rows.append(dict(source_document_id=doc, paragraph_id=f"P{idx_n:03}", text=body, in_references=False, raw=rec))
         elif ext in (".ris", ".bib"):
             items = list(ris_entries(text) if ext == ".ris" else bib_entries(text, issues))
             if ext == ".ris" and (
@@ -243,6 +262,8 @@ def parse(p, doc, stdlib):
                 h = HTML()
                 h.feed(text)
                 text = "\n\n".join("".join(h.buf).splitlines())
+            elif ext == ".tex":
+                text = tex_clean(text)
             rows = list(
                 paragraph_chunks([(i, x.splitlines()) for i, x in enumerate(text.split("\f"), 1)])
             )
@@ -293,8 +314,40 @@ def parse(p, doc, stdlib):
     return rows, tables, issues
 
 
+def _discover_materials_dir(i, w, o, explicit_mdir):
+    i_res = i.resolve()
+    candidates = []
+    if explicit_mdir:
+        mp = Path(str(explicit_mdir))
+        if mp.is_absolute():
+            candidates.append(mp)
+        else:
+            candidates.extend([i / mp, i.parent / mp, i.parent.parent / mp])
+    else:
+        for base in (i.parent, i.parent.parent):
+            for name in ("materials", "papers", "corpus", "literature"):
+                candidates.append(base / name)
+    for cand in candidates:
+        try:
+            if not cand.exists() or cand.is_symlink() or not cand.is_dir():
+                continue
+            cand_res = absolute(cand.resolve())
+            if cand_res == i_res or cand_res.is_relative_to(i_res):
+                return cand_res
+            if any(cand_res.is_relative_to(x) or x.is_relative_to(cand_res) for x in (w, o)):
+                continue
+            if cand_res in (i_res.parent, i_res.parent.parent):
+                continue
+            if any(cand_res.is_relative_to(p) for p in [i_res.parent, i_res.parent.parent]) or explicit_mdir:
+                if snapshot(cand_res):
+                    return cand_res
+        except Exception:
+            continue
+    return None
+
+
 def main():
-    a = parser("input", "output", "workorder").parse_args()
+    a = parser("input", "output", "workorder", "materials-dir").parse_args()
     i, w, o = a.input or Path("/input"), a.work, a.output or Path("/app/output")
     separate(i, w, o)
     require(i.is_dir(), "input")
@@ -303,13 +356,19 @@ def main():
         return json.loads(decode(readable(safe_boundary(i, rel)).read_bytes())[0])
 
     faults = []
+    advisory_notes = []
     order_path = (
         a.workorder.relative_to(i).as_posix() if a.workorder else "comparison-workorder.json"
     )
     controls = {}
     for k in ("case.json", order_path, "task.md"):
+        kp = i / k
+        if not kp.exists() and not (k == order_path and a.workorder):
+            advisory_notes.append(f"{k}:absent")
+            controls[k] = {} if k != "task.md" else ""
+            continue
         try:
-            controls[k] = read(k) if k != "task.md" else decode(readable(i / k).read_bytes())[0]
+            controls[k] = read(k) if k != "task.md" else decode(readable(kp).read_bytes())[0]
         except Exception:
             faults.append(k)
             controls[k] = {} if k != "task.md" else ""
@@ -321,6 +380,25 @@ def main():
                 case.setdefault(k, v)
         except ValueError:
             pass
+    if not order:
+        rq_inf = case.get("research_question")
+        if not rq_inf:
+            for ln in controls["task.md"].splitlines():
+                s = ln.strip().lstrip("# ").strip()
+                if s and not s.startswith("|") and not s.startswith("```"):
+                    rq_inf = s
+                    break
+        order = {
+            "workorder_id": case.get("workorder_id") or case.get("case_id") or "AUTO-WO",
+            "research_question": rq_inf or "Cross-paper evidence comparison on supplied corpus",
+            "common_fields": ["task", "metric", "raw_value", "raw_unit", "material", "pollutant"],
+            "budget_fields": list(as_list(case.get("budget_fields"))),
+            "anti_pooling_locks": {"distinct_documents": True, "all_dimensions": True, "retain_gaps": True},
+            "budget_tolerance": as_dict(case.get("budget_tolerance")) or {"relative": "0.20", "temp_abs_tol_K": "5", "pH_abs_tol": "1"},
+            "workflow_items": as_list(case.get("workflow_items")) or [{"id": "W1", "question": "Which studies satisfy all six comparability dimensions?"}],
+            "_inferred_workorder": True,
+        }
+        advisory_notes.append("workorder_inferred")
     cid = case.get("case_id") or order.get("case_id") or "unknown"
     early = dict(case_id=cid, status="partial", sources=[], uncertainty=["inventory in progress"])
     if not (o / "result.json").exists():
@@ -346,17 +424,27 @@ def main():
                     r.get("source_document_id") or r.get("doc_id") or Path(path).stem
                 )
     files = snapshot(i)
+    corpus_in_i = [rel for rel in files if rel not in controls and rel != "comparison-workorder.json"]
+    explicit_mdir = getattr(a, "materials_dir", None) or case.get("materials_dir") or order.get("materials_dir")
+    mat_root = _discover_materials_dir(i, w, o, explicit_mdir) if (explicit_mdir or not corpus_in_i) else None
+    mat_files = {}
+    scan_entries = [(i, rel, h, rel) for rel, h in sorted(files.items())]
+    if mat_root is not None and not (mat_root == i.resolve() or mat_root.is_relative_to(i.resolve())):
+        set_batch_roots(mat_root)
+        mat_files = snapshot(mat_root)
+        for rel, h in sorted(mat_files.items()):
+            scan_entries.append((mat_root, rel, h, f"materials::{rel}"))
     docs = {}
     chunks = []
     tables = []
     seen = {}
-    for rel, h in sorted(files.items()):
-        if rel in controls or rel == "comparison-workorder.json":
+    for root_dir, rel, h, store_rel in scan_entries:
+        if root_dir == i and (rel in controls or rel == "comparison-workorder.json"):
             continue
-        doc = declared.get(rel, declared.get(Path(rel).name, Path(rel).stem))
+        doc = declared.get(rel, declared.get(store_rel, declared.get(Path(rel).name, Path(rel).stem)))
         try:
             require(h, "file_unreadable")
-            rows, ts, issues = parse(safe_boundary(i, rel), doc, a.stdlib_only)
+            rows, ts, issues = parse(safe_boundary(root_dir, rel), doc, a.stdlib_only)
         except Exception as e:
             rows, ts, issues = [], [], ["file_unreadable" if not h else "corrupt", type(e).__name__]
         if rows and not any(r.get("in_references") for r in rows):
@@ -368,7 +456,7 @@ def main():
         if h and h in seen:
             issues.append("duplicate_of:" + seen[h])
         if h:
-            seen[h] = rel
+            seen[h] = store_rel
         ids = list(dict.fromkeys(r["source_document_id"] for r in rows)) or [doc]
         for d in ids:
             ok = any(
@@ -385,7 +473,7 @@ def main():
             if str(d) in docs:
                 faults.append("duplicate ID " + str(d))
             docs[str(d)] = dict(
-                source_document_id=d, relative_path=rel, status=status, issues=issues, sha256=h
+                source_document_id=d, relative_path=store_rel, status=status, issues=issues, sha256=h
             )
         for name, data in ts:
             tables.append(
@@ -411,13 +499,16 @@ def main():
         workorder=order,
         task=controls["task.md"],
         files=files,
+        materials_dir=str(mat_root) if (mat_root is not None and mat_files) else None,
+        materials_files=mat_files,
+        advisory_notes=advisory_notes,
         documents=list(docs.values()),
         faults=faults,
         chunks_sha256=digest(chunks),
         tables_sha256=digest(tables),
     )
     write(w / "corpus_inventory.json", inv)
-    write_lines(w / "paragraph_chunks.jsonl", chunks)
+    write_lines(chunks_path(w, write_mode=True), chunks)
     write(w / "tables_index.json", tables)
     summary = (
         dump(dict(case_id=cid, workorder=list(order), faults=faults))
@@ -434,12 +525,12 @@ def main():
             uncertainty=faults + ["awaiting verified arm matrix"],
         )
         context = {**order, **case}
+        schema, _ = contract(context)
         if context.get("output_contract") and all(
             d["status"] == "unreadable" for d in inv["documents"]
         ):
             from comparability_and_synthesis_engine import compute
 
-            schema, _ = contract(context)
             message = "No readable documents. No comparison was performed."
             core = compute(dict(arms=[], documents=inv["documents"], numeric_claims=[]))
             result.update(
@@ -453,6 +544,15 @@ def main():
                 uncertainty=faults + [message],
             )
             result = prune_closed(with_status(result, schema, False), schema)
+        elif context.get("output_contract"):
+            result = early_partial_result(
+                cid,
+                schema,
+                inv["documents"],
+                faults + ["awaiting verified arm matrix"],
+            )
+            if "workorder_id" in result:
+                result["workorder_id"] = order.get("workorder_id") or order.get("id") or cid
         write(o / "result.json", result)
     trace(w, "corpus_inventory", files, inv)
     print("documents", len(docs), "chunks", len(chunks), "control faults", len(faults))

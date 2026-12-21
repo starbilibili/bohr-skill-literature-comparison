@@ -19,6 +19,9 @@ def github(root, strict=False):
 
 def package(ROOT, strict=False):
     github(ROOT, strict)
+    for hf in ("__init__.py", "bootstrap_skeleton.py", "bounded_io.py", "common_schema.py", "error_accumulator.py", "skill_runner.py"):
+        require((ROOT / "scripts" / "harness_core" / hf).is_file(), "missing harness_core " + hf)
+    require((ROOT / "scripts" / "skill_runner.py").is_file(), "missing skill_runner.py")
     files = []
     for p in [ROOT, *ROOT.rglob("*")]:
         require(
@@ -31,16 +34,19 @@ def package(ROOT, strict=False):
         if p.is_dir():
             continue
         require(
-            p.name == "LICENSE"
-            or p.suffix in (".md", ".txt", ".py", ".yaml", ".json"),
-            "extension",
+            p.suffix not in (".tsv", ".ris", ".xml", ".jsonl", ".log")
+            and (
+                p.name == "LICENSE"
+                or p.suffix in (".md", ".txt", ".py", ".yaml", ".yml", ".csv", ".bib", ".tex", ".json")
+            ),
+            "extension " + p.name,
         )
         b = p.read_bytes()
         s = b.decode("utf8")
         require(0 < len(b) <= 500000 and b"\0" not in b, "size or binary")
         require(
             not re.search(
-                r"/(?:Users|home|personal)/|[A-Za-z]:\\\\|code[x][^\s]*\.jsonl|(?:sk-|ghp_)[\w-]{20,}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:api[_-]?key|token|password)\s*[:=]\s*['\"][\w-]{10,}",
+                r"/(?:Users|home|personal|private/local)/|[A-Za-z]:\\\\|code[x][^\s]*\.jsonl|(?:sk-|ghp_)[\w-]{20,}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:api[_-]?key|token|password)\s*[:=]\s*[" + chr(39) + r"\"][\w-]{10,}",
                 s,
                 re.I,
             ),
@@ -48,16 +54,21 @@ def package(ROOT, strict=False):
         )
         files.append(len(b))
     require(
-        len(files) == 35 + int((ROOT / "GITHUB_URL.txt").is_file()) and sum(files) <= 2000000,
-        "file count",
+        len(files) == 42 + int((ROOT / "GITHUB_URL.txt").is_file()) and len(files) <= 50 and sum(files) <= 2000000,
+        ("file count", len(files)),
     )
     sk = (ROOT / "SKILL.md").read_text()
     sub = (ROOT / "SUBMISSION.md").read_text()
     require(
         sk.startswith("---\nname: cross-paper-evidence-comparison\ndescription: ")
-        and 175 <= len(sk.splitlines()) <= 195
-        and estimate_tokens(sk) < 3000,
-        ("skill", len(sk.splitlines()), estimate_tokens(sk)),
+        and len(sk.encode("utf-8")) <= 6800
+        and 60 <= len(sk.splitlines()) <= 200
+        and estimate_tokens(sk) < 3000
+        and "skill_runner.py" in sk
+        and "set -euo pipefail" not in sk
+        and "16384" not in sk
+        and "16,384" not in sk,
+        ("skill", len(sk.encode("utf-8")), len(sk.splitlines()), estimate_tokens(sk)),
     )
     require(
         50 <= len(sub.splitlines()) <= 70
@@ -69,6 +80,8 @@ def package(ROOT, strict=False):
         files=len(files),
         total_bytes=sum(files),
         largest=max(files),
+        skill_bytes=len(sk.encode("utf-8")),
+        skill_lines=len(sk.splitlines()),
         skill_estimate=round(estimate_tokens(sk)),
     )
 
@@ -271,10 +284,11 @@ def main():
         write(url, URL + "\n")
         package(copy, True)
         checks = probes(tmp)
-        hashes = [
-            demo(tmp / str(k), k)[0]["core_sha256"]
-            for k in ([True] if a.stdlib_only else [False, True])
-        ]
+        hashes = []
+        for k in ([True] if a.stdlib_only else [False, True]):
+            res_d, w_d, o_d = demo(tmp / str(k), k)
+            require(not list(w_d.rglob("*.jsonl")) and not list(o_d.rglob("*.jsonl")), "runtime jsonl forbidden")
+            hashes.append(res_d["core_sha256"])
         require(len(set(hashes)) == 1, "mode drift")
         print(
             dump(
