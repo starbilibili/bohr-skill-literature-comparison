@@ -12,7 +12,7 @@ from contextlib import contextmanager
 ROOT = Path(__file__).resolve().parents[1]
 
 INSPECT_MAX_CHARS = 2800
-RESULT_MAX_BYTES = 73728
+RESULT_MAX_BYTES = 72000
 
 
 def as_dict(v):
@@ -1711,7 +1711,7 @@ def compress_result_to_budget(result, schema, max_bytes=RESULT_MAX_BYTES):
     if full_bytes <= max_bytes:
         return result, None
     obj = copy.deepcopy(result)
-    budget = min(70000, max(4096, max_bytes - 64))
+    budget = max(4096, min(max_bytes - 256, int(max_bytes * 0.96)))
     nonempty_lists = {k for k, v in obj.items() if isinstance(v, list) and len(v) > 0}
     floors = {k: max(_schema_min_items(schema, k), 1) for k in nonempty_lists}
 

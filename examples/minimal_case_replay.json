@@ -284,7 +284,6 @@
         "category": "unit_normalization_and_recalc",
         "text": "小数比例与百分数按明确标度换算。",
         "arm_ids": [
-          "A1",
           "B1"
         ]
       },
@@ -302,8 +301,7 @@
         "category": "anti_pooling_and_subset_synthesis",
         "text": "去除率与速率常数分别汇总。",
         "arm_ids": [
-          "A1",
-          "B1"
+          "A1"
         ]
       },
       {
@@ -320,7 +318,6 @@
         "category": "conservation_and_boundaries",
         "text": "吸附容量对应另一种染料，缺失条件列入复核清单。",
         "arm_ids": [
-          "A1",
           "C1"
         ]
       }

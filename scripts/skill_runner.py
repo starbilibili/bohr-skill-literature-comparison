@@ -555,21 +555,29 @@ def _generate_payload_and_scaffold(ctx: dict) -> tuple[dict, str]:
                 "claim_id": cid,
                 "category": cat,
                 "text": c_texts[cat],
-                "arm_ids": list(dict.fromkeys(conflict_arms + gap_arms))[:4] or rep_arms[:2],
+                "arm_ids": list(dict.fromkeys(conflict_arms + gap_arms))[:2] or rep_arms[:1],
             }
         elif cat == "conservation_and_boundaries":
             item = {
                 "claim_id": cid,
                 "category": cat,
                 "text": c_texts[cat],
-                "arm_ids": list(rep_arms),
+                "arm_ids": list(rep_arms[:1]),
+            }
+        elif cat == "unit_normalization_and_recalc":
+            conv_arms = [nv["arm_id"] for nv in core.get("normalized_values", []) if nv.get("unit_conversion_status") not in ("identity", "")]
+            item = {
+                "claim_id": cid,
+                "category": cat,
+                "text": c_texts[cat],
+                "arm_ids": (conv_arms[:1] or rep_arms[:1]),
             }
         else:
             item = {
                 "claim_id": cid,
                 "category": cat,
                 "text": c_texts[cat],
-                "arm_ids": list(sub_arms if (sub0 and idx == 3) else rep_arms),
+                "arm_ids": list(sub_arms[:2] if (sub0 and idx == 3) else rep_arms[:2]),
             }
         claims.append(item)
 
