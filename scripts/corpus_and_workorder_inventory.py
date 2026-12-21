@@ -10,7 +10,7 @@ def snapshot(root):
     result = {}
     for folder, dirs, files in os.walk(root, followlinks=False):
         for d in dirs[:]:
-            if d in ISOLATED_DIRS:
+            if d in ISOLATED_DIRS or d.startswith(("test_", "eval_")):
                 dirs.remove(d)
             elif (Path(folder) / d).is_symlink():
                 files.append(d)
@@ -18,7 +18,7 @@ def snapshot(root):
         for f in sorted(files):
             if f == ".DS_Store" or f.endswith(".pyc"):
                 continue
-            if f.startswith(("test_", "eval_", "run_bench_")) and f.endswith(".py"):
+            if f.startswith(("test_", "eval_", "run_bench_")):
                 continue
             p = Path(folder) / f
             try:
